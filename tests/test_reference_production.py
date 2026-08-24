@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from examples.quarterly_kpi_report.cli import PRODUCTION_CONTRACT
+from examples.quarterly_kpi_report.components import METRIC_CARD_WIDTH, MetricCard
 from examples.quarterly_kpi_report.document import (
     CONTENT_LEFT,
     DOCUMENT_SOURCE,
@@ -13,7 +14,12 @@ from examples.quarterly_kpi_report.document import (
     build_metric_card_row,
 )
 from examples.quarterly_kpi_report.input import DEFAULT_INPUT, load_report_input
-from illustrator_agent import InputValidationError, production_verification
+from illustrator_agent import (
+    InputValidationError,
+    LayoutBox,
+    LayoutConstraintError,
+    production_verification,
+)
 from illustrator_agent.layer1_compatibility import Layer1CompatibilityError
 from illustrator_agent.production import verify_reference_document
 
@@ -103,6 +109,32 @@ def _metric_row_geometry(metrics):
             f"{key}.change.line-0",
         ]
     return rendered, geometry
+
+
+def test_metric_card_rejects_unsafe_width_and_accepts_visual_minimum_or_more() -> None:
+    metric = load_report_input().metrics[0]
+    card = MetricCard(id=metric.key, metric=metric, theme=REPORT_CONTEXT.theme)
+
+    with pytest.raises(LayoutConstraintError, match="at least 164pt"):
+        card.render(
+            x=CONTENT_LEFT,
+            top=332,
+            box=LayoutBox(width=METRIC_CARD_WIDTH - 1),
+        )
+
+    minimum = card.render(
+        x=CONTENT_LEFT,
+        top=332,
+        box=LayoutBox(width=METRIC_CARD_WIDTH),
+    )
+    expanded = card.render(
+        x=CONTENT_LEFT,
+        top=332,
+        box=LayoutBox(width=257),
+    )
+
+    assert (minimum.width, minimum.height) == (164, 70)
+    assert (expanded.width, expanded.height) == (257, 70)
 
 
 def test_metric_card_auto_layout_reflows_two_three_delete_and_reorder() -> None:

@@ -36,8 +36,10 @@ class MetricCard:
             raise TypeError("box must be a LayoutBox")
         width = self.width if box is None or box.width is None else box.width
         height = self.height if box is None or box.height is None else box.height
-        if width < 72:
-            raise LayoutConstraintError("MetricCard requires at least 72pt allocated width")
+        if width < METRIC_CARD_WIDTH:
+            raise LayoutConstraintError(
+                f"MetricCard requires at least {METRIC_CARD_WIDTH:g}pt allocated width"
+            )
         if height != self.height:
             raise LayoutConstraintError(
                 f"MetricCard requires its intrinsic {self.height:g}pt height, "
