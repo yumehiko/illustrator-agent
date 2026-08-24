@@ -137,6 +137,38 @@ def test_fill_min_and_max_are_frozen_then_remaining_space_is_redistributed() -> 
     ]
 
 
+def test_positive_total_violation_freezes_only_min_constraints() -> None:
+    rendered = Stack(
+        [
+            StackItem(FlexibleBox("minimum", 1, 10), Fill(weight=1, min_size=90)),
+            StackItem(FlexibleBox("maximum", 1, 10), Fill(weight=100, max_size=80)),
+            StackItem(FlexibleBox("rest", 1, 10), Fill(weight=1)),
+        ],
+        direction="horizontal",
+        width=100,
+    ).render(x=0, top=20)
+
+    assert _width(rendered, "minimum") == 90
+    assert _width(rendered, "maximum") == pytest.approx(1000 / 101)
+    assert _width(rendered, "rest") == pytest.approx(10 / 101)
+
+
+def test_negative_total_violation_freezes_only_max_constraints() -> None:
+    rendered = Stack(
+        [
+            StackItem(FlexibleBox("left", 1, 10), Fill(weight=1, min_size=10)),
+            StackItem(FlexibleBox("maximum", 1, 10), Fill(weight=100, max_size=1)),
+            StackItem(FlexibleBox("right", 1, 10), Fill(weight=1)),
+        ],
+        direction="horizontal",
+        width=100,
+    ).render(x=0, top=20)
+
+    assert _width(rendered, "left") == pytest.approx(49.5)
+    assert _width(rendered, "maximum") == 1
+    assert _width(rendered, "right") == pytest.approx(49.5)
+
+
 def test_padding_gaps_fixed_hug_and_fill_allocate_exact_outer_width() -> None:
     rendered = Stack(
         [

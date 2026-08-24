@@ -172,33 +172,44 @@ def _fill_sizes(fill_policies: Sequence[Fill], *, available: float) -> tuple[flo
             [fill_policies[index].weight for index in unresolved],
             name="fill weights",
         )
-        proposed: dict[int, float] = {}
-        bounded: list[tuple[int, float]] = []
+        candidates: dict[int, float] = {}
+        violations: list[tuple[int, float, float]] = []
         for index in unresolved:
-            share = remaining * fill_policies[index].weight / total_weight
-            if not math.isfinite(share):
+            candidate = remaining * fill_policies[index].weight / total_weight
+            if not math.isfinite(candidate):
                 raise LayoutConstraintError("Weighted fill allocation must be finite")
-            proposed[index] = share
-            constrained = _bounded(share, fill_policies[index])
+            candidates[index] = candidate
+            clamped = _bounded(candidate, fill_policies[index])
             if not math.isclose(
-                share,
-                constrained,
+                candidate,
+                clamped,
                 rel_tol=1e-12,
                 abs_tol=1e-9,
             ):
-                bounded.append((index, constrained))
-        if not bounded:
+                violations.append((index, clamped, clamped - candidate))
+        if not violations:
             for index in unresolved:
-                allocations[index] = proposed[index]
+                allocations[index] = candidates[index]
             remaining = 0.0
             break
 
-        for index, size in bounded:
+        total_violation = _checked_sum(
+            [violation for _, _, violation in violations],
+            name="fill constraint violations",
+        )
+        if math.isclose(total_violation, 0.0, rel_tol=1e-12, abs_tol=1e-9):
+            frozen = violations
+        elif total_violation > 0:
+            frozen = [entry for entry in violations if entry[2] > 0]
+        else:
+            frozen = [entry for entry in violations if entry[2] < 0]
+
+        for index, size, _ in frozen:
             allocations[index] = size
-        bounded_indices = [index for index, _ in bounded]
-        unresolved = [index for index in unresolved if index not in bounded_indices]
+        frozen_indices = [index for index, _, _ in frozen]
+        unresolved = [index for index in unresolved if index not in frozen_indices]
         remaining -= _checked_sum(
-            [size for _, size in bounded], name="bounded fill sizes"
+            [size for _, size, _ in frozen], name="bounded fill sizes"
         )
         if remaining < 0:
             if math.isclose(remaining, 0.0, rel_tol=1e-12, abs_tol=1e-9):
