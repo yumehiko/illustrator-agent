@@ -24,6 +24,7 @@ from .input_contracts import (
     non_empty_string,
     object_contract,
 )
+from .layout import LayoutChild, LayoutOverflowError, Padding, Stack
 from .tables import Table, TableColumn, TableStyle
 from .text_layout import (
     APPROXIMATE_PROVENANCE,
@@ -69,14 +70,18 @@ __all__ = [
     "IdentityNamespace",
     "InputValidationError",
     "LayerBuilder",
+    "LayoutChild",
+    "LayoutOverflowError",
     "LinkedImage",
     "MeasurementProvenance",
     "MissingTextMeasurementError",
     "OverflowPolicy",
     "OverflowStatus",
+    "Padding",
     "RecordedTextMeasurer",
     "RenderedComponent",
     "StableIdentityCollisionError",
+    "Stack",
     "Table",
     "TableColumn",
     "TableStyle",
