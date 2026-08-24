@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from py_ai_illustrator.model import Color, ProcessColor, TextFrame
 
 from .composition import RenderedComponent
+from .flex_sizing import LayoutBox, LayoutConstraintError, LayoutSize
 from .text_layout import OverflowPolicy, TextLayoutResult, TextMeasurer, evaluate_text_layout
 
 
@@ -63,18 +64,27 @@ class TextBlock:
     def __post_init__(self) -> None:
         if not self.id:
             raise ValueError("A text block id must not be empty")
-        if self.width <= 0:
-            raise ValueError("A text block width must be positive")
+        if not math.isfinite(self.width) or self.width <= 0:
+            raise ValueError("A text block width must be finite and positive")
         if self.alignment not in {"left", "center", "right"}:
             raise ValueError("alignment must be 'left', 'center', or 'right'")
         if not isinstance(self.overflow_policy, OverflowPolicy):
             raise TypeError("overflow_policy must be an OverflowPolicy")
 
-    @property
-    def layout_result(self) -> TextLayoutResult:
+    def _allocated_width(self, box: LayoutBox | None) -> float:
+        if box is not None and not isinstance(box, LayoutBox):
+            raise TypeError("box must be a LayoutBox")
+        width = self.width if box is None or box.width is None else box.width
+        if width <= 0:
+            raise LayoutConstraintError("TextBlock requires a positive allocated width")
+        return width
+
+    def layout_result_for(self, *, box: LayoutBox | None = None) -> TextLayoutResult:
+        """Evaluate wrapping and measurement evidence for an allocated width."""
+
         return evaluate_text_layout(
             self.text,
-            max_width=self.width,
+            max_width=self._allocated_width(box),
             font_postscript_name=self.style.font.postscript_name,
             font_size=self.style.font_size,
             tracking=self.style.tracking,
@@ -84,15 +94,22 @@ class TextBlock:
         )
 
     @property
-    def lines(self) -> tuple[str, ...]:
-        result = self.layout_result
+    def layout_result(self) -> TextLayoutResult:
+        return self.layout_result_for()
+
+    def _lines_for(self, box: LayoutBox | None) -> tuple[str, ...]:
+        result = self.layout_result_for(box=box)
         result.require_renderable()
         return result.lines
 
-    def layout_report(self) -> dict[str, object]:
+    @property
+    def lines(self) -> tuple[str, ...]:
+        return self._lines_for(None)
+
+    def layout_report(self, *, box: LayoutBox | None = None) -> dict[str, object]:
         """Return the explicit measurement and overflow decision evidence."""
 
-        return self.layout_result.to_dict()
+        return self.layout_result_for(box=box).to_dict()
 
     @property
     def height(self) -> float:
@@ -100,11 +117,36 @@ class TextBlock:
             self.style.font_size * self.style.line_height_ratio
         )
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        """Rewrap at an allocated width and return the resulting exact height."""
+
+        width = self._allocated_width(box)
+        lines = self._lines_for(box)
+        height = self.style.font_size + (len(lines) - 1) * (
+            self.style.font_size * self.style.line_height_ratio
+        )
+        if box is not None and box.height is not None and not math.isclose(
+            box.height, height, rel_tol=1e-12, abs_tol=1e-9
+        ):
+            raise LayoutConstraintError(
+                f"TextBlock measured {height:g}pt high for {width:g}pt width, "
+                f"not the allocated {box.height:g}pt"
+            )
+        return LayoutSize(width, height)
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
+        measured = self.measure(box=box)
+        lines = self._lines_for(box)
         if self.alignment == "right":
-            anchor_x = x + self.width
+            anchor_x = x + measured.width
         elif self.alignment == "center":
-            anchor_x = x + self.width / 2
+            anchor_x = x + measured.width / 2
         else:
             anchor_x = x
         line_height = self.style.font_size * self.style.line_height_ratio
@@ -122,9 +164,13 @@ class TextBlock:
                 fill=self.style.fill,
                 alignment=self.alignment,
             )
-            for index, value in enumerate(self.lines)
+            for index, value in enumerate(lines)
         ]
-        return RenderedComponent(width=self.width, height=self.height, text_frames=frames)
+        return RenderedComponent(
+            width=measured.width,
+            height=measured.height,
+            text_frames=frames,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +193,23 @@ class AreaTextBlock:
         if self.alignment not in {"left", "center", "right"}:
             raise ValueError("alignment must be 'left', 'center', or 'right'")
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        if box is not None and not isinstance(box, LayoutBox):
+            raise TypeError("box must be a LayoutBox")
+        width = self.width if box is None or box.width is None else box.width
+        height = self.height if box is None or box.height is None else box.height
+        if width <= 0 or height <= 0:
+            raise LayoutConstraintError("AreaTextBlock requires a positive allocated box")
+        return LayoutSize(width, height)
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
+        measured = self.measure(box=box)
         frame = TextFrame(
             id=self.id,
             name=self.name or self.id,
@@ -158,10 +220,14 @@ class AreaTextBlock:
             font_name=self.style.font.postscript_name,
             tracking=self.style.tracking,
             rotation=self.style.rotation,
-            area_width=self.width,
-            area_height=self.height,
+            area_width=measured.width,
+            area_height=measured.height,
             leading=self.style.font_size * self.style.line_height_ratio,
             fill=self.style.fill,
             alignment=self.alignment,
         )
-        return RenderedComponent(width=self.width, height=self.height, text_frames=[frame])
+        return RenderedComponent(
+            width=measured.width,
+            height=measured.height,
+            text_frames=[frame],
+        )

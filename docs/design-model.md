@@ -27,7 +27,7 @@ component identityは明示的なnamespaceとsemantic keyから構築します�
 
 text/imageの非rigid transform拒否は現行IR/backendの能力限界で、恒久的な製品制約ではありません。
 
-layoutはintrinsic寸法と明示boxからrender前に各childの最終`x/top`を決定的に解決し、overflowを拒否してから編集可能なitemを直接renderします。
+layoutはintrinsic寸法、fixed / hug / weighted fill、最小限のmin / max制約を明示boxに対してrender前に解決します。padding、gap、fixed / hugを予約した残余をfillへ決定的に再配分し、解決済みboxをchildのmeasure / renderへ渡してから最終`x/top`へ編集可能なitemを直接renderします。解決不能な制約やoverflowを拒否し、render後のscaleは行いません。
 
 pure gateは`Document`生成、JSON往復、determinism、production contractと記録済みlayout evidenceをIllustratorなしで検証します。native compile、指定fontの利用可否、保存・再open後のsemantic/editability、PDF preview、visual acceptanceはIllustrator実機gateとして分離します。
 

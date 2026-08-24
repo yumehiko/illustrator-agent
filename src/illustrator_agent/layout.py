@@ -1,48 +1,36 @@
-"""Deterministic intrinsic-size stack layout for editable components."""
+"""Deterministic stack layout for editable, pre-render measured components."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal
 
 from py_ai_illustrator.model import LayerItemRef
 
 from .composition import LayerBuilder, RenderedComponent
+from .flex_sizing import (
+    Fill,
+    Fixed,
+    Hug,
+    LayoutBox,
+    LayoutChild,
+    LayoutConstraintError,
+    LayoutSize,
+    MainAxisSize,
+    _checked_sum,
+    _finite_nonnegative,
+    resolve_main_sizes,
+)
 
 StackDirection = Literal["horizontal", "vertical"]
 CrossAxisAlignment = Literal["start", "center", "end"]
 MainAxisDistribution = Literal["start", "center", "end", "space-between"]
 
 
-class LayoutOverflowError(ValueError):
-    """Raised when intrinsic children do not fit an explicit stack box."""
-
-
-@runtime_checkable
-class LayoutChild(Protocol):
-    """An intrinsic-size child that renders directly at a resolved top-left position."""
-
-    @property
-    def width(self) -> float: ...
-
-    @property
-    def height(self) -> float: ...
-
-    def render(self, *, x: float, top: float) -> RenderedComponent: ...
-
-
-def _finite_nonnegative(value: float, *, name: str) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError) as error:
-        raise TypeError(f"{name} must be a finite number") from error
-    if not math.isfinite(number):
-        raise ValueError(f"{name} must be finite")
-    if number < 0:
-        raise ValueError(f"{name} must not be negative")
-    return number
+class LayoutOverflowError(LayoutConstraintError):
+    """Raised when measured children do not fit an explicit stack box."""
 
 
 def _finite_coordinate(value: float, *, name: str) -> float:
@@ -53,16 +41,6 @@ def _finite_coordinate(value: float, *, name: str) -> float:
     if not math.isfinite(number):
         raise ValueError(f"{name} must be finite")
     return number
-
-
-def _checked_sum(values: Sequence[float], *, name: str) -> float:
-    try:
-        result = math.fsum(values)
-    except OverflowError as error:
-        raise ValueError(f"{name} must be finite") from error
-    if not math.isfinite(result):
-        raise ValueError(f"{name} must be finite")
-    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,8 +62,22 @@ class Padding:
 
 
 @dataclass(frozen=True, slots=True)
-class _ChildSize:
+class StackItem:
+    """A layout child paired with its main-axis size policy."""
+
     child: LayoutChild
+    size: MainAxisSize = Hug()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.child, LayoutChild):
+            raise TypeError("StackItem child must implement measure(box=...) and render(box=...)")
+        if not isinstance(self.size, (Fixed, Hug, Fill)):
+            raise TypeError("StackItem size must be Fixed, Hug, or Fill")
+
+
+@dataclass(frozen=True, slots=True)
+class _ChildSize:
+    item: StackItem
     width: float
     height: float
 
@@ -93,8 +85,7 @@ class _ChildSize:
 @dataclass(frozen=True, slots=True)
 class _Placement:
     child: LayoutChild
-    width: float
-    height: float
+    box: LayoutBox
     x_offset: float
     top_offset: float
 
@@ -159,22 +150,18 @@ def _cross_offset(
     return 0.0
 
 
-def _validate_component(
-    component: RenderedComponent,
-    *,
-    expected_width: float,
-    expected_height: float,
-) -> None:
+def _validate_component(component: RenderedComponent, *, expected: LayoutBox) -> None:
+    assert expected.width is not None and expected.height is not None
     actual_width = _finite_nonnegative(component.width, name="rendered child width")
     actual_height = _finite_nonnegative(component.height, name="rendered child height")
-    if not math.isclose(actual_width, expected_width, rel_tol=1e-12, abs_tol=1e-9):
+    if not math.isclose(actual_width, expected.width, rel_tol=1e-12, abs_tol=1e-9):
         raise ValueError(
-            f"Layout child measured {expected_width:g}pt wide but rendered "
+            f"Layout child measured {expected.width:g}pt wide but rendered "
             f"{actual_width:g}pt wide"
         )
-    if not math.isclose(actual_height, expected_height, rel_tol=1e-12, abs_tol=1e-9):
+    if not math.isclose(actual_height, expected.height, rel_tol=1e-12, abs_tol=1e-9):
         raise ValueError(
-            f"Layout child measured {expected_height:g}pt high but rendered "
+            f"Layout child measured {expected.height:g}pt high but rendered "
             f"{actual_height:g}pt high"
         )
 
@@ -186,21 +173,56 @@ def _validate_component(
         *(LayerItemRef("group", group.id) for group in component.groups),
     ]
     actual_keys = [(reference.kind, reference.id) for reference in actual_references]
+    reference_keys = [(reference.kind, reference.id) for reference in references]
     if len(set(actual_keys)) != len(actual_keys):
         raise ValueError("Rendered layout child must not contain duplicate items")
-    if len(set((reference.kind, reference.id) for reference in references)) != len(references):
+    if len(set(reference_keys)) != len(references):
         raise ValueError("Rendered layout child item_order must not contain duplicate items")
-    if set((reference.kind, reference.id) for reference in references) != set(
-        actual_keys
-    ):
+    if set(reference_keys) != set(actual_keys):
         raise ValueError("Rendered layout child item_order must reference every child item once")
+
+
+def _resolved_outer(
+    configured: float | None,
+    allocated: float | None,
+    *,
+    axis: str,
+) -> float | None:
+    if configured is None:
+        return allocated
+    if allocated is not None and not math.isclose(
+        configured, allocated, rel_tol=1e-12, abs_tol=1e-9
+    ):
+        raise LayoutConstraintError(
+            f"Stack has a configured {axis} of {configured:g}pt but received "
+            f"an allocated {axis} of {allocated:g}pt"
+        )
+    return configured
+
+
+def _measure_child(item: StackItem, *, box: LayoutBox | None = None) -> _ChildSize:
+    measured = item.child.measure(box=box)
+    if not isinstance(measured, LayoutSize):
+        raise TypeError("Layout child measure() must return a LayoutSize")
+    if box is not None:
+        for axis in ("width", "height"):
+            allocated = getattr(box, axis)
+            actual = getattr(measured, axis)
+            if allocated is not None and not math.isclose(
+                allocated, actual, rel_tol=1e-12, abs_tol=1e-9
+            ):
+                raise LayoutConstraintError(
+                    f"Layout child cannot satisfy allocated {axis} {allocated:g}pt; "
+                    f"it measured {actual:g}pt"
+                )
+    return _ChildSize(item, measured.width, measured.height)
 
 
 @dataclass(frozen=True, slots=True, init=False)
 class Stack:
-    """Lay out intrinsic-size children along one axis before they render."""
+    """Allocate, measure, and position children before rendering editable items."""
 
-    children: tuple[LayoutChild, ...]
+    children: tuple[StackItem, ...]
     direction: StackDirection
     gap: float
     padding: Padding
@@ -211,7 +233,7 @@ class Stack:
 
     def __init__(
         self,
-        children: Sequence[LayoutChild] = (),
+        children: Sequence[LayoutChild | StackItem] = (),
         *,
         direction: StackDirection = "vertical",
         gap: float = 0.0,
@@ -221,7 +243,14 @@ class Stack:
         width: float | None = None,
         height: float | None = None,
     ) -> None:
-        object.__setattr__(self, "children", tuple(children))
+        object.__setattr__(
+            self,
+            "children",
+            tuple(
+                child if isinstance(child, StackItem) else StackItem(child)
+                for child in children
+            ),
+        )
         object.__setattr__(self, "direction", direction)
         object.__setattr__(self, "gap", gap)
         object.__setattr__(self, "padding", Padding() if padding is None else padding)
@@ -255,39 +284,56 @@ class Stack:
                 "_outer_height",
                 _finite_nonnegative(self._outer_height, name="stack height"),
             )
-        for child in self.children:
-            if not isinstance(child, LayoutChild):
-                raise TypeError(
-                    "Every stack child must expose width, height, and render(x=..., top=...)"
-                )
 
-    def _child_sizes(self) -> tuple[_ChildSize, ...]:
-        return tuple(
-            _ChildSize(
-                child,
-                _finite_nonnegative(child.width, name="layout child width"),
-                _finite_nonnegative(child.height, name="layout child height"),
-            )
-            for child in self.children
-        )
-
-    def _resolve(self) -> _ResolvedStack:
-        children = self._child_sizes()
+    def _resolve(self, box: LayoutBox | None = None) -> _ResolvedStack:
+        allocated = LayoutBox() if box is None else box
+        if not isinstance(allocated, LayoutBox):
+            raise TypeError("box must be a LayoutBox")
+        outer_width = _resolved_outer(self._outer_width, allocated.width, axis="width")
+        outer_height = _resolved_outer(self._outer_height, allocated.height, axis="height")
         horizontal = self.direction == "horizontal"
-        main_sizes = [child.width if horizontal else child.height for child in children]
-        cross_sizes = [child.height if horizontal else child.width for child in children]
-        gaps = self.gap * max(len(children) - 1, 0)
-        if not math.isfinite(gaps):
+        policies = [item.size for item in self.children]
+        intrinsic_main: list[float] = []
+        for item in self.children:
+            if isinstance(item.size, Hug):
+                intrinsic = _measure_child(item)
+                intrinsic_main.append(intrinsic.width if horizontal else intrinsic.height)
+            else:
+                intrinsic_main.append(0.0)
+        gap_total = self.gap * max(len(self.children) - 1, 0)
+        if not math.isfinite(gap_total):
             raise ValueError("Stack gaps must resolve to a finite size")
-        content_main = _checked_sum([*main_sizes, gaps], name="stack main-axis content")
-        content_cross = max(cross_sizes, default=0.0)
-
         horizontal_padding = _checked_sum(
             [self.padding.left, self.padding.right], name="horizontal padding"
         )
         vertical_padding = _checked_sum(
             [self.padding.top, self.padding.bottom], name="vertical padding"
         )
+        main_padding = horizontal_padding if horizontal else vertical_padding
+        configured_main = outer_width if horizontal else outer_height
+        available_children: float | None = None
+        if configured_main is not None:
+            after_padding = _remaining_space(configured_main, main_padding, axis="main padding")
+            available_children = _remaining_space(after_padding, gap_total, axis="main gaps")
+        try:
+            main_sizes = resolve_main_sizes(
+                intrinsic_main,
+                policies,
+                available=available_children,
+            )
+        except LayoutConstraintError as error:
+            if not any(isinstance(policy, Fill) for policy in policies):
+                raise LayoutOverflowError(f"Stack main-axis overflow: {error}") from error
+            raise
+
+        measured: list[_ChildSize] = []
+        for item, main_size in zip(self.children, main_sizes, strict=True):
+            main_box = LayoutBox(width=main_size) if horizontal else LayoutBox(height=main_size)
+            measured.append(_measure_child(item, box=main_box))
+
+        cross_sizes = [child.height if horizontal else child.width for child in measured]
+        content_cross = max(cross_sizes, default=0.0)
+        content_main = _checked_sum([*main_sizes, gap_total], name="stack main content")
         hug_width = _checked_sum(
             [horizontal_padding, content_main if horizontal else content_cross],
             name="stack width",
@@ -296,11 +342,10 @@ class Stack:
             [vertical_padding, content_cross if horizontal else content_main],
             name="stack height",
         )
-        outer_width = hug_width if self._outer_width is None else self._outer_width
-        outer_height = hug_height if self._outer_height is None else self._outer_height
-        assert outer_width is not None and outer_height is not None
-        inner_width = _remaining_space(outer_width, horizontal_padding, axis="horizontal")
-        inner_height = _remaining_space(outer_height, vertical_padding, axis="vertical")
+        resolved_width = hug_width if outer_width is None else outer_width
+        resolved_height = hug_height if outer_height is None else outer_height
+        inner_width = _remaining_space(resolved_width, horizontal_padding, axis="horizontal")
+        inner_height = _remaining_space(resolved_height, vertical_padding, axis="vertical")
         available_main = inner_width if horizontal else inner_height
         available_cross = inner_height if horizontal else inner_width
         remaining_main = _remaining_space(available_main, content_main, axis="main")
@@ -313,13 +358,14 @@ class Stack:
 
         placements: list[_Placement] = []
         for child, main_offset, cross_size in zip(
-            children, main_offsets, cross_sizes, strict=True
+            measured, main_offsets, cross_sizes, strict=True
         ):
             cross_offset = _cross_offset(
                 cross_size,
                 available=available_cross,
                 alignment=self.align,
             )
+            child_box = LayoutBox(width=child.width, height=child.height)
             if horizontal:
                 x_offset = self.padding.left + main_offset
                 top_offset = self.padding.top + cross_offset
@@ -328,29 +374,35 @@ class Stack:
                 top_offset = self.padding.top + main_offset
             _finite_coordinate(x_offset, name="resolved child x offset")
             _finite_coordinate(top_offset, name="resolved child top offset")
-            placements.append(
-                _Placement(child.child, child.width, child.height, x_offset, top_offset)
-            )
-        return _ResolvedStack(outer_width, outer_height, tuple(placements))
+            placements.append(_Placement(child.item.child, child_box, x_offset, top_offset))
+        return _ResolvedStack(resolved_width, resolved_height, tuple(placements))
+
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        """Measure intrinsic or allocated size without rendering child items."""
+
+        resolved = self._resolve(box)
+        return LayoutSize(resolved.width, resolved.height)
 
     @property
     def width(self) -> float:
-        """Return the resolved outer width, including an explicit width when supplied."""
-
-        return self._resolve().width
+        return self.measure().width
 
     @property
     def height(self) -> float:
-        """Return the resolved outer height, including an explicit height when supplied."""
+        return self.measure().height
 
-        return self._resolve().height
-
-    def render(self, *, x: float, top: float) -> RenderedComponent:
-        """Resolve positions, then render each child once at its final coordinates."""
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
+        """Render each child into its measured box at its final coordinates."""
 
         origin_x = _finite_coordinate(x, name="stack x")
         origin_top = _finite_coordinate(top, name="stack top")
-        resolved = self._resolve()
+        resolved = self._resolve(box)
         builder = LayerBuilder(id="stack", name="Stack")
         for placement in resolved.placements:
             child_x = _finite_coordinate(
@@ -359,14 +411,14 @@ class Stack:
             child_top = _finite_coordinate(
                 origin_top - placement.top_offset, name="resolved child top"
             )
-            component = placement.child.render(x=child_x, top=child_top)
+            component = placement.child.render(
+                x=child_x,
+                top=child_top,
+                box=placement.box,
+            )
             if not isinstance(component, RenderedComponent):
                 raise TypeError("Layout child render() must return a RenderedComponent")
-            _validate_component(
-                component,
-                expected_width=placement.width,
-                expected_height=placement.height,
-            )
+            _validate_component(component, expected=placement.box)
             builder.add(component)
         layer = builder.build()
         return RenderedComponent(

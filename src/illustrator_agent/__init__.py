@@ -4,6 +4,15 @@ from py_ai_illustrator.model import Artboard, Color, Document, Group, LinkedImag
 
 from .composition import LayerBuilder, RenderedComponent
 from .context import DesignTheme, DocumentContext
+from .flex_sizing import (
+    Fill,
+    Fixed,
+    Hug,
+    LayoutBox,
+    LayoutChild,
+    LayoutConstraintError,
+    LayoutSize,
+)
 from .geometry import ellipse_path, polyline_path, rectangle_path
 from .identity import (
     ComponentIdentity,
@@ -24,7 +33,7 @@ from .input_contracts import (
     non_empty_string,
     object_contract,
 )
-from .layout import LayoutChild, LayoutOverflowError, Padding, Stack
+from .layout import LayoutOverflowError, Padding, Stack, StackItem
 from .tables import Table, TableColumn, TableStyle
 from .text_layout import (
     APPROXIMATE_PROVENANCE,
@@ -65,13 +74,18 @@ __all__ = [
     "DocumentContext",
     "DuplicateSemanticKeyError",
     "FontSpec",
+    "Fill",
+    "Fixed",
     "Group",
     "IdentityError",
     "IdentityNamespace",
     "InputValidationError",
     "LayerBuilder",
     "LayoutChild",
+    "LayoutBox",
+    "LayoutConstraintError",
     "LayoutOverflowError",
+    "LayoutSize",
     "LinkedImage",
     "MeasurementProvenance",
     "MissingTextMeasurementError",
@@ -82,6 +96,7 @@ __all__ = [
     "RenderedComponent",
     "StableIdentityCollisionError",
     "Stack",
+    "StackItem",
     "Table",
     "TableColumn",
     "TableStyle",
@@ -91,6 +106,7 @@ __all__ = [
     "TextMeasureRequest",
     "TextOverflowError",
     "TextStyle",
+    "Hug",
     "array_contract",
     "boolean",
     "ellipse_path",

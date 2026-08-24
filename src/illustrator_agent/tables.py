@@ -10,6 +10,7 @@ from typing import Any
 from py_ai_illustrator.model import Color, Layer, LayerItemRef, Path, Point, ProcessColor, TextFrame
 
 from .composition import RenderedComponent
+from .flex_sizing import LayoutBox, LayoutConstraintError, LayoutSize
 from .text_layout import (
     OverflowPolicy,
     TextLayoutResult,
@@ -253,9 +254,35 @@ class Table:
         layout = self._layout()
         return layout.header_height + sum(layout.row_heights)
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        """Measure the intrinsic table, rejecting allocations that require scaling."""
+
+        if box is not None and not isinstance(box, LayoutBox):
+            raise TypeError("box must be a LayoutBox")
+        size = LayoutSize(self.width, self.height)
+        if box is not None:
+            for axis in ("width", "height"):
+                allocated = getattr(box, axis)
+                actual = getattr(size, axis)
+                if allocated is not None and not math.isclose(
+                    allocated, actual, rel_tol=1e-12, abs_tol=1e-9
+                ):
+                    raise LayoutConstraintError(
+                        f"Table cannot satisfy allocated {axis} {allocated:g}pt "
+                        f"without scaling; its intrinsic {axis} is {actual:g}pt"
+                    )
+        return size
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
         """Compile the table into composable paths and point text."""
 
+        self.measure(box=box)
         layout = self._layout()
         paths: list[Path] = []
         text_frames: list[TextFrame] = []
