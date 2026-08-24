@@ -7,7 +7,9 @@ from py_ai_illustrator.model import Group, LayerItemRef, LinkedImage, TextFrame
 from illustrator_agent import (
     Color,
     Document,
+    LayoutBox,
     LayoutOverflowError,
+    LayoutSize,
     Padding,
     RenderedComponent,
     Stack,
@@ -24,17 +26,30 @@ class Box:
     width: float
     height: float
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        return LayoutSize(
+            self.width if box is None or box.width is None else box.width,
+            self.height if box is None or box.height is None else box.height,
+        )
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
+        measured = self.measure(box=box)
         return RenderedComponent(
-            width=self.width,
-            height=self.height,
+            width=measured.width,
+            height=measured.height,
             paths=[
                 rectangle_path(
                     self.id,
                     x=x,
                     top=top,
-                    width=self.width,
-                    height=self.height,
+                    width=measured.width,
+                    height=measured.height,
                     fill=Color(0.2, 0.4, 0.6),
                 )
             ],
@@ -188,7 +203,16 @@ class MixedItems:
     width: float = 40
     height: float = 20
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        return LayoutSize(self.width, self.height)
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
         path = rectangle_path(
             "mixed.path", x=x, top=top, width=10, height=10, fill=Color(1, 1, 1)
         )
@@ -306,7 +330,16 @@ class WrongRenderedSize:
     width: float = 10
     height: float = 10
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        return LayoutSize(self.width, self.height)
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
         return RenderedComponent(width=11, height=10)
 
 
@@ -325,7 +358,16 @@ class DuplicateRenderedItems:
     width: float = 10
     height: float = 10
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        return LayoutSize(self.width, self.height)
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
         path = rectangle_path(
             "duplicate", x=x, top=top, width=10, height=10, fill=Color(1, 1, 1)
         )
