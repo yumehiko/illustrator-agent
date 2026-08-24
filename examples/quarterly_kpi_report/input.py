@@ -14,6 +14,7 @@ from illustrator_agent import (
     finite_number,
     non_empty_string,
     object_contract,
+    validate_identity_segment,
 )
 
 DEFAULT_INPUT = Path(__file__).parents[1] / "quarterly-kpi-report.json"
@@ -21,10 +22,14 @@ DEFAULT_INPUT = Path(__file__).parents[1] / "quarterly-kpi-report.json"
 
 @dataclass(frozen=True, slots=True)
 class Metric:
+    key: str
     label: str
     value: str
     change: str
     positive: bool = True
+
+    def __post_init__(self) -> None:
+        validate_identity_segment(self.key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +57,9 @@ class ReportInput:
             not metric.label or not metric.value or not metric.change for metric in self.metrics
         ):
             raise ValueError("Metric label, value, and change must not be empty")
+        metric_keys = [metric.key for metric in self.metrics]
+        if len(set(metric_keys)) != len(metric_keys):
+            raise ValueError("Metric semantic keys must be unique")
         if len(self.chart.labels) != len(self.chart.values) or len(self.chart.values) < 2:
             raise ValueError("Chart labels and values must match and contain at least two points")
         if any(not label for label in self.chart.labels):
@@ -62,6 +70,7 @@ class ReportInput:
 
 _metric_contract = object_contract(
     {
+        "key": non_empty_string(),
         "label": non_empty_string(),
         "value": non_empty_string(),
         "change": non_empty_string(),
@@ -89,9 +98,16 @@ _report_contract = object_contract(
     {
         "period": non_empty_string(),
         "title": non_empty_string(),
-        "metrics": array_contract(_metric_contract).refine(
-            lambda metrics: len(metrics) == 3,
-            "must contain exactly three metrics",
+        "metrics": (
+            array_contract(_metric_contract)
+            .refine(
+                lambda metrics: len(metrics) == 3,
+                "must contain exactly three metrics",
+            )
+            .refine(
+                lambda metrics: len({metric.key for metric in metrics}) == len(metrics),
+                "must contain unique metric semantic keys",
+            )
         ),
         "chart": _chart_contract,
         "source": non_empty_string(),

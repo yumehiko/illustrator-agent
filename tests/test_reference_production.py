@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 
 from examples.quarterly_kpi_report.cli import PRODUCTION_CONTRACT
-from examples.quarterly_kpi_report.document import build_document
+from examples.quarterly_kpi_report.document import (
+    CONTENT_LEFT,
+    DOCUMENT_SOURCE,
+    METRIC_CARD_GAP,
+    REPORT_CONTEXT,
+    build_document,
+    build_metric_card_row,
+)
 from examples.quarterly_kpi_report.input import DEFAULT_INPUT, load_report_input
 from illustrator_agent import InputValidationError, production_verification
 from illustrator_agent.layer1_compatibility import Layer1CompatibilityError
@@ -55,6 +62,97 @@ def test_input_rejects_the_wrong_metric_count(tmp_path: Path) -> None:
         load_report_input(invalid)
 
     assert caught.value.path == "$.metrics"
+
+
+def test_input_rejects_duplicate_or_invalid_metric_semantic_keys(tmp_path: Path) -> None:
+    raw = json.loads(DEFAULT_INPUT.read_text(encoding="utf-8"))
+    raw["metrics"][1]["key"] = raw["metrics"][0]["key"]
+    duplicate = tmp_path / "duplicate.json"
+    duplicate.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(InputValidationError) as caught:
+        load_report_input(duplicate)
+
+    assert caught.value.path == "$.metrics"
+
+    raw["metrics"][1]["key"] = "Metric 2"
+    invalid = tmp_path / "invalid-key.json"
+    invalid.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(InputValidationError) as caught:
+        load_report_input(invalid)
+
+    assert caught.value.path == "$.metrics[1]"
+
+
+def _metric_row_geometry(metrics):
+    rendered = build_metric_card_row(metrics, theme=REPORT_CONTEXT.theme).render(
+        x=CONTENT_LEFT,
+        top=332,
+    )
+    geometry = {}
+    for group in rendered.groups:
+        background = next(path for path in group.paths if path.id.endswith(".background"))
+        xs = [point.x for point in background.points]
+        geometry[group.id] = (min(xs), max(xs) - min(xs))
+        key = group.id.removesuffix(".group")
+        assert [reference.id for reference in group.item_order] == [
+            f"{key}.background",
+            f"{key}.label.line-0",
+            f"{key}.value.line-0",
+            f"{key}.change.line-0",
+        ]
+    return rendered, geometry
+
+
+def test_metric_card_auto_layout_reflows_two_three_delete_and_reorder() -> None:
+    metrics = load_report_input().metrics
+    two, two_geometry = _metric_row_geometry(metrics[:2])
+    three, three_geometry = _metric_row_geometry(metrics)
+    deleted, deleted_geometry = _metric_row_geometry((metrics[0], metrics[2]))
+    reordered, reordered_geometry = _metric_row_geometry((metrics[2], metrics[0]))
+
+    assert [reference.id for reference in two.item_order] == [
+        "metric-1.group",
+        "metric-2.group",
+    ]
+    assert [reference.id for reference in three.item_order] == [
+        "metric-1.group",
+        "metric-2.group",
+        "metric-3.group",
+    ]
+    assert two_geometry == {
+        "metric-1.group": (38, 257),
+        "metric-2.group": (38 + 257 + METRIC_CARD_GAP, 257),
+    }
+    assert three_geometry == {
+        "metric-1.group": (38, 164),
+        "metric-2.group": (38 + 164 + METRIC_CARD_GAP, 164),
+        "metric-3.group": (38 + 2 * (164 + METRIC_CARD_GAP), 164),
+    }
+    assert [reference.id for reference in deleted.item_order] == [
+        "metric-1.group",
+        "metric-3.group",
+    ]
+    assert deleted_geometry == {
+        "metric-1.group": (38, 257),
+        "metric-3.group": (38 + 257 + METRIC_CARD_GAP, 257),
+    }
+    assert [reference.id for reference in reordered.item_order] == [
+        "metric-3.group",
+        "metric-1.group",
+    ]
+    assert reordered_geometry == {
+        "metric-3.group": (38, 257),
+        "metric-1.group": (38 + 257 + METRIC_CARD_GAP, 257),
+    }
+
+
+def test_quarterly_composition_has_no_sibling_metric_x_coordinate_list() -> None:
+    source = DOCUMENT_SOURCE.read_text(encoding="utf-8")
+
+    assert "zip(report.metrics" not in source
+    assert "(38, 224, 410)" not in source
 
 
 def test_pure_gate_validates_determinism_ir_and_contract() -> None:

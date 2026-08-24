@@ -9,17 +9,23 @@ from illustrator_agent import (
     DesignTheme,
     Document,
     DocumentContext,
+    Fill,
     FontSpec,
     LayerBuilder,
+    Stack,
+    StackItem,
     TextBlock,
     TextStyle,
     rectangle_path,
 )
 
-from .components import LineChart, MetricCard
-from .input import ReportInput, load_report_input
+from .components import METRIC_CARD_WIDTH, LineChart, MetricCard
+from .input import Metric, ReportInput, load_report_input
 
 DOCUMENT_SOURCE = Path(__file__)
+CONTENT_LEFT = 38
+CONTENT_WIDTH = 536
+METRIC_CARD_GAP = 22
 
 
 def _report_theme() -> DesignTheme:
@@ -70,6 +76,27 @@ REPORT_CONTEXT = DocumentContext(
 )
 
 
+def build_metric_card_row(
+    metrics: tuple[Metric, ...],
+    *,
+    theme: DesignTheme,
+) -> Stack:
+    """Build a reflowable row whose card identities come from metric keys."""
+
+    return Stack(
+        [
+            StackItem(
+                MetricCard(id=metric.key, metric=metric, theme=theme),
+                Fill(min_size=METRIC_CARD_WIDTH),
+            )
+            for metric in metrics
+        ],
+        direction="horizontal",
+        width=CONTENT_WIDTH,
+        gap=METRIC_CARD_GAP,
+    )
+
+
 def build_document(
     report: ReportInput | None = None,
     *,
@@ -110,15 +137,12 @@ def build_document(
             style=theme.text_style("report-title"),
         ).render(x=38, top=377)
     )
-    for index, (metric, x) in enumerate(
-        zip(report.metrics, (38, 224, 410), strict=True), start=1
-    ):
-        card = MetricCard(id=f"metric-{index}", metric=metric, theme=theme)
-        builder.add_grouped(
-            card.render(x=x, top=332),
-            group_id=f"metric-{index}.group",
-            group_name=f"Metric: {metric.label}",
+    builder.add(
+        build_metric_card_row(report.metrics, theme=theme).render(
+            x=CONTENT_LEFT,
+            top=332,
         )
+    )
 
     builder.add_path(
         rectangle_path(

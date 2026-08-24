@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from illustrator_agent import (
     DesignTheme,
     LayerBuilder,
+    LayoutBox,
+    LayoutConstraintError,
+    LayoutSize,
     RenderedComponent,
     TextBlock,
     ellipse_path,
@@ -16,24 +19,48 @@ from illustrator_agent import (
 
 from .input import Metric
 
+METRIC_CARD_WIDTH = 164
+METRIC_CARD_HEIGHT = 70
+
 
 @dataclass(frozen=True, slots=True)
 class MetricCard:
     id: str
     metric: Metric
     theme: DesignTheme
-    width: float = 164
-    height: float = 70
+    width: float = METRIC_CARD_WIDTH
+    height: float = METRIC_CARD_HEIGHT
 
-    def render(self, *, x: float, top: float) -> RenderedComponent:
+    def measure(self, *, box: LayoutBox | None = None) -> LayoutSize:
+        if box is not None and not isinstance(box, LayoutBox):
+            raise TypeError("box must be a LayoutBox")
+        width = self.width if box is None or box.width is None else box.width
+        height = self.height if box is None or box.height is None else box.height
+        if width < 72:
+            raise LayoutConstraintError("MetricCard requires at least 72pt allocated width")
+        if height != self.height:
+            raise LayoutConstraintError(
+                f"MetricCard requires its intrinsic {self.height:g}pt height, "
+                f"not {height:g}pt"
+            )
+        return LayoutSize(width, height)
+
+    def render(
+        self,
+        *,
+        x: float,
+        top: float,
+        box: LayoutBox | None = None,
+    ) -> RenderedComponent:
+        size = self.measure(box=box)
         builder = LayerBuilder(id=f"{self.id}.content", name=self.metric.label)
         builder.add_path(
             rectangle_path(
                 f"{self.id}.background",
                 x=x,
                 top=top,
-                width=self.width,
-                height=self.height,
+                width=size.width,
+                height=size.height,
                 fill=self.theme.color("surface"),
                 stroke=self.theme.color("border"),
                 stroke_width=0.7,
@@ -45,7 +72,7 @@ class MetricCard:
                 id=f"{self.id}.label",
                 name="Metric label",
                 text=self.metric.label.upper(),
-                width=self.width - 24,
+                width=size.width - 24,
                 wrap=False,
                 style=self.theme.text_style("metric-label"),
             ).render(x=x + 12, top=top - 12)
@@ -55,7 +82,7 @@ class MetricCard:
                 id=f"{self.id}.value",
                 name="Metric value",
                 text=self.metric.value,
-                width=self.width - 24,
+                width=size.width - 24,
                 alignment="right",
                 wrap=False,
                 style=self.theme.text_style("metric-value"),
@@ -74,15 +101,25 @@ class MetricCard:
                     if self.metric.positive
                     else "metric-change-negative"
                 ),
-            ).render(x=x + self.width - 72, top=top - 59)
+            ).render(x=x + size.width - 72, top=top - 59)
         )
         layer = builder.build()
-        return RenderedComponent(
-            width=self.width,
-            height=self.height,
+        content = RenderedComponent(
+            width=size.width,
+            height=size.height,
             paths=layer.paths,
             text_frames=layer.text_frames,
             item_order=layer.item_order,
+        )
+        return RenderedComponent(
+            width=size.width,
+            height=size.height,
+            groups=[
+                content.as_group(
+                    group_id=f"{self.id}.group",
+                    group_name=f"Metric: {self.metric.label}",
+                )
+            ],
         )
 
 

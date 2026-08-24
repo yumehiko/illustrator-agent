@@ -30,3 +30,13 @@ def test_quarterly_kpi_native_compile_preview_and_reopen(tmp_path: Path) -> None
     assert report["status"] == "awaiting-visual-acceptance"
     assert report["illustrator"]["status"] == "passed"
     assert all(report["illustrator"]["checks"].values())
+    assert report["illustrator"]["fonts"]["status"] == "passed"
+    assert report["illustrator"]["fonts"]["missing"] == []
+    assert report["illustrator"]["compile"]["illustrator"]["checks"] == {
+        "geometry_and_style": True,
+        "linked_resources": True,
+        "native_editability": True,
+        "pdf_compatible_ai": True,
+        "stable_identity": True,
+        "structure_and_order": True,
+    }

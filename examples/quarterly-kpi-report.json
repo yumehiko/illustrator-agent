@@ -3,18 +3,21 @@
   "title": "Quarterly performance",
   "metrics": [
     {
+      "key": "metric-1",
       "label": "Revenue",
       "value": "$1.42M",
       "change": "+18.4%",
       "positive": true
     },
     {
+      "key": "metric-2",
       "label": "Gross margin",
       "value": "42.8%",
       "change": "+3.1 pt",
       "positive": true
     },
     {
+      "key": "metric-3",
       "label": "Retention",
       "value": "76.2%",
       "change": "-1.4 pt",

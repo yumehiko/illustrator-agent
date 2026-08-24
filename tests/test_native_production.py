@@ -66,6 +66,7 @@ def test_production_uses_direct_native_compile_and_preview(
     monkeypatch.setattr(production, "compile_native_ai", _fake_native_compile)
     monkeypatch.setattr(production, "run_illustrator_test", _fake_inspection)
     monkeypatch.setattr(production, "render_preview", _fake_preview)
+    monkeypatch.setattr(production, "list_illustrator_fonts", _fake_font_catalog)
     report_input = load_report_input()
 
     report = production.compile_reference_production(
@@ -90,6 +91,7 @@ def test_production_refuses_to_overwrite_artifacts(
     monkeypatch.setattr(production, "compile_native_ai", _fake_native_compile)
     monkeypatch.setattr(production, "run_illustrator_test", _fake_inspection)
     monkeypatch.setattr(production, "render_preview", _fake_preview)
+    monkeypatch.setattr(production, "list_illustrator_fonts", _fake_font_catalog)
     report_input = load_report_input()
     arguments = {
         "source": DOCUMENT_SOURCE,
